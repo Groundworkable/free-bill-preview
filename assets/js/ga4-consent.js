@@ -4,11 +4,21 @@
 (function(){
 "use strict";
 if(!["groundworkbyable.online","www.groundworkbyable.online"].includes(location.hostname))return;
-const MEASUREMENT="G-KZSJ1W4PXH", KEY="groundwork-analytics-consent-v1";
+// REVIEW ONLY: disabled until EU exclusion, withdrawal, and live verification are approved.
+const CLOUDFLARE_REVIEW_ENABLED=false;
+const MEASUREMENT="G-KZSJ1W4PXH", LEGACY_KEY="groundwork-analytics-consent-v1";
+const KEY=CLOUDFLARE_REVIEW_ENABLED?"groundwork-analytics-consent-v2":LEGACY_KEY;
 const gpc=navigator.globalPrivacyControl===true;
-let choice=null, loaded=false;
-try{const v=localStorage.getItem(KEY);if(v==="granted"||v==="denied")choice=v}catch(_){}
-function setChoice(v){choice=v;try{localStorage.setItem(KEY,v)}catch(_){}}
+let choice=null, loaded=false, cfLoaded=false;
+try{
+ const v=localStorage.getItem(KEY);
+ if(v==="granted"||v==="denied")choice=v;
+ else if(CLOUDFLARE_REVIEW_ENABLED&&localStorage.getItem(LEGACY_KEY)==="denied")choice="denied";
+}catch(_){} // A previous grant never authorizes the new provider.
+function setChoice(v){choice=v;try{
+ localStorage.setItem(KEY,v);
+ if(CLOUDFLARE_REVIEW_ENABLED&&v==="denied")localStorage.setItem(LEGACY_KEY,"denied");
+}catch(_){}}
 function consent(storage){return {analytics_storage:storage,ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied"}}
 function loadGa(){
  if(gpc||choice!=="granted"||loaded||typeof window.gtag==="function")return;
@@ -24,6 +34,28 @@ function loadGa(){
  document.head.appendChild(tag);
  // Never send the query string, hash, calculator amounts, or entered details.
  window.gtag("event","page_view",{page_location:location.origin+location.pathname,page_path:location.pathname,page_title:document.title});
+}
+// Proposed RUM is limited to public marketing pages. No calculators, auth,
+ // checkout, contact forms, application subdomain, query strings or fragments.
+function loadCloudflare(){
+ if(!CLOUDFLARE_REVIEW_ENABLED||gpc||choice!=="granted"||cfLoaded)return;
+ const allowed=new Set(["/","/about/","/tour/","/organizations/"]);
+ if(!allowed.has(location.pathname)||location.search||location.hash)return;
+ try{
+  if(document.referrer){
+   const ref=new URL(document.referrer);
+   if(ref.search||ref.hash)return;
+   if(ref.origin===location.origin?!allowed.has(ref.pathname):ref.pathname!=="/")return;
+  }
+ }catch(_){return;}
+ if(document.querySelector('script[src*="static.cloudflareinsights.com/beacon.min.js"]'))return;
+ cfLoaded=true;
+ const beacon=document.createElement("script");
+ beacon.id="groundwork-cloudflare-consented";
+ beacon.type="module";
+ beacon.src="https://static.cloudflareinsights.com/beacon.min.js";
+ beacon.setAttribute("data-cf-beacon",JSON.stringify({token:"2d42096872784ee7893e4a807d6491b6",spa:false}));
+ document.body.appendChild(beacon);
 }
 function dropGaCookies(){
  const names=document.cookie.split(";").map(s=>s.trim().split("=")[0]).filter(n=>/^_ga($|_)/.test(n));
@@ -45,7 +77,7 @@ function setup(){
  '<button type="button" class="switch" aria-expanded="false">Privacy choices</button>',
  '<section class="panel" role="region" aria-label="Optional website analytics" hidden>',
  '<div class="heading">Optional website analytics</div>',
- '<div class="copy">Groundwork uses Google Analytics only if you allow it. ',
+ '<div class="copy">'+(CLOUDFLARE_REVIEW_ENABLED?'Groundwork uses Google Analytics and, on selected public pages, Cloudflare Web Analytics for visitor activity and performance only if you allow analytics. ':'Groundwork uses Google Analytics only if you allow it. '),
  'No calculator or financial inputs are collected by this feature. ',
  '<a href="/privacy.html">Privacy Policy</a>.</div>',
  '<div class="actions"><button class="decline" type="button">Decline analytics</button>',
@@ -62,14 +94,15 @@ function setup(){
  const allow=shadow.querySelector(".accept"), decline=shadow.querySelector(".decline");
  function show(value){panel.hidden=!value;toggle.setAttribute("aria-expanded",String(value));if(gpc){allow.disabled=true;allow.title="Your browser's Global Privacy Control signal is honored";}}
  toggle.addEventListener("click",()=>show(panel.hidden));
- allow.addEventListener("click",()=>{if(gpc)return;setChoice("granted");show(false);loadGa()});
+ allow.addEventListener("click",()=>{if(gpc)return;setChoice("granted");show(false);loadGa();loadCloudflare()});
  decline.addEventListener("click",()=>{
   if(loaded&&typeof window.gtag==="function")window.gtag("consent","update",consent("denied"));
-  const wasLoaded=loaded;setChoice("denied");dropGaCookies();show(false);
+  const wasLoaded=loaded||cfLoaded;setChoice("denied");dropGaCookies();show(false);
   if(wasLoaded)location.reload();
  });
  if(choice===null&&!gpc)show(true);
  loadGa();
+ loadCloudflare();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setup,{once:true});else setup();
 }());
